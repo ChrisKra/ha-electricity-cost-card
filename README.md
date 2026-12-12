@@ -74,7 +74,7 @@ budget_label: Advance payment
 | Projected | Used so far + remaining days × your average daily use over the last `projection_days` complete days, then × price + base fee. Without consumption/price, the cost sensor's own daily increase is used |
 | Past months | Monthly long-term statistics of `cost_entity`; without it, monthly consumption × current price + base fee |
 
-The recent-days projection follows changes in your usage (winter heating, a holiday away) and isn't thrown off by the first days of a month. It needs at least 3 days of daily statistics; until then, or with `projection: linear`, the card extrapolates this month's average: `used so far × days in month ÷ days elapsed`.
+The default 90-day average smooths out unusual weeks (a holiday away, a few cold days) and isn't thrown off by the first days of a month; set a shorter `projection_days` if it should react faster to changes. It needs at least 3 days of daily statistics; until then, or with `projection: linear`, the card extrapolates this month's average: `used so far × days in month ÷ days elapsed`.
 
 Sensors need a `state_class` (`total` or `total_increasing`, or `measurement`) so that Home Assistant records long-term statistics for them.
 
@@ -98,7 +98,7 @@ Sensors need a `state_class` (`total` or `total_increasing`, or `measurement`) s
 | `decimals` | number | `1` | Decimals of the header values |
 | `chart_height` | number | `220` | Chart height in px |
 | `projection` | `recent` \| `linear` | `recent` | Base the projection on the recent daily average, or on this month's average |
-| `projection_days` | number | `7` | Days used for the recent daily average |
+| `projection_days` | number | `90` | Days used for the daily average. Shorter (e.g. `7`) reacts faster to changes, longer smooths out unusual weeks |
 | `show_header` | boolean | `true` | Show the three header values |
 | `show_status` | boolean | `true` | Show the over/under budget chip |
 | `cost_label`, `projected_label`, `consumption_label` | string | `This month`, `Projected`, `Consumption` | Header labels |

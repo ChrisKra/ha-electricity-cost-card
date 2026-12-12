@@ -6,7 +6,7 @@
  * Works with any cost and/or energy sensor; no other custom cards required.
  */
 
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0";
 
 const DEFAULTS = {
   title: "Electricity Cost",
@@ -20,7 +20,7 @@ const DEFAULTS = {
   show_header: true,
   show_status: true,
   projection: "recent", // recent | linear
-  projection_days: 7,
+  projection_days: 90,
 };
 
 /**
@@ -260,7 +260,7 @@ class ElectricityCostCard extends HTMLElement {
                 { value: "linear", label: "This month's average" },
               ] } },
             },
-            { name: "projection_days", selector: { number: { min: 1, max: 60, mode: "box", unit_of_measurement: "days" } } },
+            { name: "projection_days", selector: { number: { min: 1, max: 365, mode: "box", unit_of_measurement: "days" } } },
             { name: "show_header", selector: { boolean: {} } },
             { name: "show_status", selector: { boolean: {} } },
           ],
@@ -501,6 +501,7 @@ class ElectricityCostCard extends HTMLElement {
     }
     const recent = values.slice(-days);
     if (recent.length < Math.min(3, days)) return null;
+    this._rateDays = recent.length;
     return recent.reduce((a, b) => a + b, 0) / recent.length;
   }
 
@@ -708,8 +709,9 @@ class ElectricityCostCard extends HTMLElement {
       html += line(c.colors.consumption, "Projected use", this._projection.consumption, this._consumptionUnit());
     }
     if (b.isCurrent && this._projection?.basis) {
-      const days = Math.max(1, parseInt(c.projection_days, 10) || DEFAULTS.projection_days);
-      const note = this._projection.basis === "recent" ? `Projection: last ${days} days' average` : "Projection: this month's average";
+      const note = this._projection.basis === "recent"
+        ? `Projection: average of the last ${this._rateDays} days`
+        : "Projection: this month's average";
       html += `<div style="margin-top:4px;font-size:11px;opacity:0.7">${escapeHtml(note)}</div>`;
     }
     return html;

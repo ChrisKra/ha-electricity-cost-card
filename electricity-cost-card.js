@@ -6,7 +6,7 @@
  * Works with any cost and/or energy sensor; no other custom cards required.
  */
 
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.1.0";
 
 const DEFAULTS = {
   title: "Electricity Cost",
@@ -19,6 +19,8 @@ const DEFAULTS = {
   budget_label: "Budget",
   show_header: true,
   show_status: true,
+  projection: "recent", // recent | linear
+  projection_days: 7,
 };
 
 /**
@@ -251,6 +253,14 @@ class ElectricityCostCard extends HTMLElement {
                 { name: "chart_height", selector: { number: { min: 100, max: 600, mode: "box", unit_of_measurement: "px" } } },
               ],
             },
+            {
+              name: "projection",
+              selector: { select: { mode: "dropdown", options: [
+                { value: "recent", label: "Recent daily average" },
+                { value: "linear", label: "This month's average" },
+              ] } },
+            },
+            { name: "projection_days", selector: { number: { min: 1, max: 60, mode: "box", unit_of_measurement: "days" } } },
             { name: "show_header", selector: { boolean: {} } },
             { name: "show_status", selector: { boolean: {} } },
           ],
@@ -275,6 +285,8 @@ class ElectricityCostCard extends HTMLElement {
         currency: "Currency symbol",
         decimals: "Decimals",
         chart_height: "Chart height",
+        projection: "Projection based on",
+        projection_days: "Days for the daily average",
         show_header: "Show header values",
         show_status: "Show budget status",
       }[s.name] ?? s.name),
@@ -283,6 +295,7 @@ class ElectricityCostCard extends HTMLElement {
         consumption_entity: "Used for the projection and the consumption value",
         budget: "E.g. your monthly advance payment; drawn as a dashed line",
         months: "Including the current month",
+        projection: "Recent: used so far + remaining days × recent daily use",
         max: "Leave empty for automatic scaling",
       }[s.name]),
     };
@@ -398,16 +411,34 @@ class ElectricityCostCard extends HTMLElement {
     this._statsFetchedAt = Date.now();
     const now = new Date();
     const start = addMonths(monthStart(now), -(this._config.months - 1));
+    const c = this._config;
+    // Daily history of the sensor the projection is based on.
+    const dailyId = c.projection === "linear" ? null : c.consumption_entity && this._param("price") !== null ? c.consumption_entity : c.cost_entity;
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const days = Math.max(1, parseInt(c.projection_days, 10) || DEFAULTS.projection_days);
     try {
-      const res = await this._hass.callWS({
-        type: "recorder/statistics_during_period",
-        start_time: start.toISOString(),
-        end_time: addMonths(monthStart(now), 1).toISOString(),
-        statistic_ids: ids,
-        period: "month",
-        types: ["state", "change", "max"],
-      });
+      const [res, daily] = await Promise.all([
+        this._hass.callWS({
+          type: "recorder/statistics_during_period",
+          start_time: start.toISOString(),
+          end_time: addMonths(monthStart(now), 1).toISOString(),
+          statistic_ids: ids,
+          period: "month",
+          types: ["state", "change", "max"],
+        }),
+        dailyId
+          ? this._hass.callWS({
+              type: "recorder/statistics_during_period",
+              start_time: new Date(today.getFullYear(), today.getMonth(), today.getDate() - days - 1).toISOString(),
+              end_time: today.toISOString(),
+              statistic_ids: [dailyId],
+              period: "day",
+              types: ["state", "change"],
+            }).catch(() => null)
+          : null,
+      ]);
       this._stats = res || {};
+      this._daily = dailyId && daily ? { id: dailyId, rows: daily[dailyId] || [] } : null;
       this._statsError = undefined;
     } catch (err) {
       this._stats = {};
@@ -448,6 +479,31 @@ class ElectricityCostCard extends HTMLElement {
     return toNumber(row?.change);
   }
 
+  /**
+   * Average use per day over the last complete days (from daily statistics),
+   * or null when there is not enough history.
+   */
+  _dailyRate(entityKey) {
+    const c = this._config;
+    if (c.projection === "linear" || !this._daily || this._daily.id !== c[entityKey]) return null;
+    const days = Math.max(1, parseInt(c.projection_days, 10) || DEFAULTS.projection_days);
+    const rows = this._daily.rows;
+    const values = [];
+    for (let i = 0; i < rows.length; i++) {
+      let v = toNumber(rows[i].change);
+      if (v === null && i > 0) {
+        // No "change" (e.g. measurement sensors): use the difference of the day-end states.
+        const a = toNumber(rows[i - 1].state);
+        const b = toNumber(rows[i].state);
+        if (a !== null && b !== null) v = b - a;
+      }
+      if (v !== null && v >= 0) values.push(v); // negative = meter reset, skip
+    }
+    const recent = values.slice(-days);
+    if (recent.length < Math.min(3, days)) return null;
+    return recent.reduce((a, b) => a + b, 0) / recent.length;
+  }
+
   _computeData() {
     const c = this._config;
     const now = new Date();
@@ -471,13 +527,26 @@ class ElectricityCostCard extends HTMLElement {
       cost = consumption * price + baseFee * (elapsedDays / daysInMonth);
     }
 
+    // Projection: what is used so far plus the remaining days at the recent daily
+    // rate; falls back to extrapolating this month's average.
+    const remainingDays = Math.max(0, (nextStart - now) / DAY_MS);
     let projected = null;
+    let projectedConsumption = null;
+    let projectionBasis = null;
     if (consumption !== null && price !== null) {
-      projected = consumption * (daysInMonth / elapsedDays) * price + baseFee;
+      const rate = this._dailyRate("consumption_entity");
+      projectionBasis = rate !== null ? "recent" : "linear";
+      projectedConsumption = rate !== null ? consumption + rate * remainingDays : consumption * (daysInMonth / elapsedDays);
+      projected = projectedConsumption * price + baseFee;
     } else if (cost !== null) {
-      projected = Math.max(0, cost - baseFee) * (daysInMonth / elapsedDays) + baseFee;
+      const rate = this._dailyRate("cost_entity");
+      projectionBasis = rate !== null ? "recent" : "linear";
+      projected = rate !== null
+        ? cost + rate * remainingDays
+        : Math.max(0, cost - baseFee) * (daysInMonth / elapsedDays) + baseFee;
     }
     if (projected !== null && cost !== null) projected = Math.max(projected, cost);
+    this._projection = { basis: projectionBasis, consumption: projectedConsumption };
 
     const bars = [];
     for (let i = c.months - 1; i >= 0; i--) {
@@ -635,6 +704,14 @@ class ElectricityCostCard extends HTMLElement {
     html += line(c.colors.cost, b.isCurrent ? "So far" : "Cost", b.value, cur);
     if (b.isCurrent && b.projected !== null) html += line(c.colors.projected_bar, "Projected", b.projected, cur);
     if (b.consumption !== null && b.consumption !== undefined) html += line(c.colors.consumption, "Consumption", b.consumption, this._consumptionUnit());
+    if (b.isCurrent && this._projection?.consumption != null) {
+      html += line(c.colors.consumption, "Projected use", this._projection.consumption, this._consumptionUnit());
+    }
+    if (b.isCurrent && this._projection?.basis) {
+      const days = Math.max(1, parseInt(c.projection_days, 10) || DEFAULTS.projection_days);
+      const note = this._projection.basis === "recent" ? `Projection: last ${days} days' average` : "Projection: this month's average";
+      html += `<div style="margin-top:4px;font-size:11px;opacity:0.7">${escapeHtml(note)}</div>`;
+    }
     return html;
   }
 

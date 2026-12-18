@@ -76,6 +76,8 @@ budget_label: Advance payment
 
 The default 90-day average smooths out unusual weeks (a holiday away, a few cold days) and isn't thrown off by the first days of a month; set a shorter `projection_days` if it should react faster to changes. It needs at least 3 days of daily statistics; until then, or with `projection: linear`, the card extrapolates this month's average: `used so far × days in month ÷ days elapsed`.
 
+The history is cached in the browser, so after the first visit the chart appears instantly and is refreshed in the background.
+
 Sensors need a `state_class` (`total` or `total_increasing`, or `measurement`) so that Home Assistant records long-term statistics for them.
 
 ## Options

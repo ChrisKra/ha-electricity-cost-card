@@ -6,7 +6,7 @@
  * Works with any cost and/or energy sensor; no other custom cards required.
  */
 
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.2.1";
 
 const DEFAULTS = {
   title: "Electricity Cost",
@@ -61,6 +61,8 @@ const ENTITY_KEYS = [
 
 const STATS_REFRESH_MS = 15 * 60 * 1000;
 const DAY_MS = 86400000;
+const CACHE_PREFIX = "electricity-cost-card:";
+const CACHE_MAX_AGE_MS = 7 * DAY_MS;
 
 const STYLES = `
   :host { display: block; }
@@ -330,8 +332,10 @@ class ElectricityCostCard extends HTMLElement {
     };
     this._config.months = Math.max(1, Math.min(36, parseInt(this._config.months, 10) || DEFAULTS.months));
     this._stats = undefined;
+    this._daily = undefined;
     this._statsError = undefined;
     this._statsFetchedAt = 0;
+    this._loadCache();
     this._lastKey = undefined;
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
@@ -344,7 +348,7 @@ class ElectricityCostCard extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
-    if (first || !this._stats) this._fetchStats();
+    if (first || !this._statsFetchedAt) this._fetchStats();
     const key = ENTITY_KEYS.map((k) => {
       const s = this._config?.[k] && hass.states[this._config[k]];
       return s ? `${s.state}|${s.attributes?.unit_of_measurement ?? ""}` : "";
@@ -403,50 +407,97 @@ class ElectricityCostCard extends HTMLElement {
     return this._state("consumption_entity")?.attributes?.unit_of_measurement || "kWh";
   }
 
-  async _fetchStats() {
-    if (!this._hass?.callWS || !this._config || this._fetching) return;
-    const ids = [this._config.cost_entity, this._config.consumption_entity].filter(Boolean);
-    if (!ids.length) return;
-    this._fetching = true;
-    this._statsFetchedAt = Date.now();
-    const now = new Date();
-    const start = addMonths(monthStart(now), -(this._config.months - 1));
+  /** The queries this config needs; also the cache key. */
+  _queries() {
     const c = this._config;
+    const now = new Date();
+    const ids = [c.cost_entity, c.consumption_entity].filter(Boolean);
     // Daily history of the sensor the projection is based on.
-    const dailyId = c.projection === "linear" ? null : c.consumption_entity && this._param("price") !== null ? c.consumption_entity : c.cost_entity;
+    const dailyId = c.projection === "linear" ? null
+      : c.consumption_entity && (c.price_entity || c.price !== undefined) ? c.consumption_entity : c.cost_entity;
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const days = Math.max(1, parseInt(c.projection_days, 10) || DEFAULTS.projection_days);
+    return {
+      key: CACHE_PREFIX + JSON.stringify([ids, c.months, dailyId, days, c.projection]),
+      monthly: ids.length && {
+        type: "recorder/statistics_during_period",
+        start_time: addMonths(monthStart(now), -(c.months - 1)).toISOString(),
+        end_time: addMonths(monthStart(now), 1).toISOString(),
+        statistic_ids: ids,
+        period: "month",
+        types: ["state", "change", "max"],
+      },
+      daily: dailyId && {
+        type: "recorder/statistics_during_period",
+        start_time: new Date(today.getFullYear(), today.getMonth(), today.getDate() - days - 1).toISOString(),
+        end_time: today.toISOString(),
+        statistic_ids: [dailyId],
+        period: "day",
+        types: ["state", "change"],
+      },
+      dailyId,
+    };
+  }
+
+  /** Show the last known history right away; fresh data replaces it when it arrives. */
+  _loadCache() {
     try {
-      const [res, daily] = await Promise.all([
-        this._hass.callWS({
-          type: "recorder/statistics_during_period",
-          start_time: start.toISOString(),
-          end_time: addMonths(monthStart(now), 1).toISOString(),
-          statistic_ids: ids,
-          period: "month",
-          types: ["state", "change", "max"],
-        }),
-        dailyId
-          ? this._hass.callWS({
-              type: "recorder/statistics_during_period",
-              start_time: new Date(today.getFullYear(), today.getMonth(), today.getDate() - days - 1).toISOString(),
-              end_time: today.toISOString(),
-              statistic_ids: [dailyId],
-              period: "day",
-              types: ["state", "change"],
-            }).catch(() => null)
-          : null,
-      ]);
-      this._stats = res || {};
-      this._daily = dailyId && daily ? { id: dailyId, rows: daily[dailyId] || [] } : null;
-      this._statsError = undefined;
-    } catch (err) {
-      this._stats = {};
-      this._statsError = err?.message || String(err);
-    } finally {
-      this._fetching = false;
+      const { key } = this._queries();
+      const cached = JSON.parse(localStorage.getItem(key) || "null");
+      if (!cached || Date.now() - cached.t > CACHE_MAX_AGE_MS) return;
+      this._stats = cached.stats;
+      this._daily = cached.daily;
+    } catch (_) {
+      // Storage unavailable or corrupt: just load normally.
     }
-    this._render();
+  }
+
+  _saveCache(key) {
+    try {
+      localStorage.setItem(key, JSON.stringify({ t: Date.now(), stats: this._stats, daily: this._daily }));
+    } catch (_) {
+      // Quota or private mode: caching is optional.
+    }
+  }
+
+  async _fetchStats() {
+    if (!this._hass?.callWS || !this._config) return;
+    const q = this._queries();
+    if (!q.monthly) return;
+    // A newer fetch (e.g. after a config change) wins over one still running.
+    const token = (this._fetchToken = (this._fetchToken || 0) + 1);
+    const current = () => token === this._fetchToken;
+    this._statsFetchedAt = Date.now();
+
+    // Both queries run in parallel and each one renders as soon as it arrives,
+    // so the monthly bars don't wait for the (larger) daily query.
+    const monthly = this._hass.callWS(q.monthly).then(
+      (res) => {
+        if (!current()) return;
+        this._stats = res || {};
+        this._statsError = undefined;
+        this._render();
+      },
+      (err) => {
+        if (!current()) return;
+        if (!this._stats) this._stats = {};
+        this._statsError = err?.message || String(err);
+        this._render();
+      }
+    );
+    const daily = q.daily
+      ? this._hass.callWS(q.daily).then(
+          (res) => {
+            if (!current()) return;
+            this._daily = { id: q.dailyId, rows: res?.[q.dailyId] || [] };
+            this._render();
+          },
+          () => {}
+        )
+      : Promise.resolve((this._daily = null));
+
+    await Promise.all([monthly, daily]);
+    if (current() && !this._statsError) this._saveCache(q.key);
   }
 
   /** Map of "YYYY-M" -> { state, change, max } for one statistic id. */

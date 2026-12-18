@@ -1,12 +1,12 @@
-# <img src="https://raw.githubusercontent.com/ChrisKra/electricity-cost-card/main/brand/icon.png" alt="" width="56" align="absmiddle"> Electricity Cost Card
+# <img src="https://raw.githubusercontent.com/ChrisKra/ha-electricity-cost-card/main/brand/icon.png" alt="" width="56" align="absmiddle"> Electricity Cost Card
 
-[![Validate](https://github.com/ChrisKra/electricity-cost-card/actions/workflows/validate.yml/badge.svg)](https://github.com/ChrisKra/electricity-cost-card/actions/workflows/validate.yml)
+[![Validate](https://github.com/ChrisKra/ha-electricity-cost-card/actions/workflows/validate.yml/badge.svg)](https://github.com/ChrisKra/ha-electricity-cost-card/actions/workflows/validate.yml)
 
 A Home Assistant dashboard card for your monthly electricity cost: this month's cost, a projection for the whole month and the consumption so far, above a monthly bar chart with an optional budget line (e.g. your monthly advance payment).
 
 <p>
-  <img src="https://raw.githubusercontent.com/ChrisKra/electricity-cost-card/main/images/card-light.png" alt="Electricity Cost Card – clean design" width="49%">
-  <img src="https://raw.githubusercontent.com/ChrisKra/electricity-cost-card/main/images/card-dark.png" alt="Electricity Cost Card – dark design" width="49%">
+  <img src="https://raw.githubusercontent.com/ChrisKra/ha-electricity-cost-card/main/images/card-light.png" alt="Electricity Cost Card – clean design" width="49%">
+  <img src="https://raw.githubusercontent.com/ChrisKra/ha-electricity-cost-card/main/images/card-dark.png" alt="Electricity Cost Card – dark design" width="49%">
 </p>
 
 - **Header values**: cost so far, projected cost for the month, consumption so far
@@ -19,12 +19,12 @@ A Home Assistant dashboard card for your monthly electricity cost: this month's 
 
 ### HACS (recommended)
 
-[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ChrisKra&repository=electricity-cost-card&category=plugin)
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ChrisKra&repository=ha-electricity-cost-card&category=plugin)
 
 Or add it by hand:
 
 1. Open **HACS** → menu (⋮) → **Custom repositories**
-2. Add `https://github.com/ChrisKra/electricity-cost-card` with type **Dashboard**
+2. Add `https://github.com/ChrisKra/ha-electricity-cost-card` with type **Dashboard**
 3. Download **Electricity Cost Card** and reload your browser
 
 ### Manual

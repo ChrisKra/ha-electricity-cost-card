@@ -837,7 +837,7 @@ window.customCards.push({
   name: "Electricity Cost Card",
   description: "Monthly electricity cost with projection, consumption and a budget line.",
   preview: true,
-  documentationURL: "https://github.com/ChrisKra/electricity-cost-card",
+  documentationURL: "https://github.com/ChrisKra/ha-electricity-cost-card",
 });
 
 console.info(
